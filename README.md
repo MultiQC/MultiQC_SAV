@@ -7,64 +7,70 @@
 </h1>
 
 ![Build status](https://github.com/MultiQC/MultiQC_SAV/actions/workflows/linux.yaml/badge.svg)
-[![install with bioconda](https://img.shields.io/badge/install%20with-bioconda-brightgreen.svg?style=flat)](http://bioconda.github.io/recipes/multiqc_sav/README.html)
+[![PyPI version](https://img.shields.io/pypi/v/multiqc-sav.svg)](https://pypi.org/project/multiqc-sav/)
+[![install with bioconda](https://img.shields.io/badge/install%20with-bioconda-brightgreen.svg?style=flat)](https://bioconda.github.io/recipes/multiqc_sav/README.html)
 [![Anaconda-Server Badge](https://anaconda.org/bioconda/multiqc_sav/badges/downloads.svg)](https://anaconda.org/bioconda/multiqc_sav)
 [![Anaconda-Server Badge](https://anaconda.org/bioconda/multiqc_sav/badges/latest_release_date.svg)](https://anaconda.org/bioconda/multiqc_sav)
 [![Anaconda-Server Badge](https://anaconda.org/bioconda/multiqc_sav/badges/version.svg)](https://anaconda.org/bioconda/multiqc_sav)
 
-**MultiQC_SAV is a plugin for MultiQC, leveraging the [InterOp python API](https://github.com/Illumina/interop) to generate the most used tables and graphs from the Illumina SAV**
+**MultiQC_SAV is a plugin for MultiQC, leveraging the [InterOp Python API](https://github.com/Illumina/interop) to generate the most used tables and graphs from the Illumina SAV.**
 
-For more information about MultiQC, see [http://multiqc.info](http://multiqc.info)
+For more information about MultiQC, see [https://multiqc.info](https://multiqc.info).
 
-For more information about Illumina SAV, see [the Illumina support page](https://support.illumina.com/sequencing/sequencing_software/sequencing_analysis_viewer_sav/downloads.html)
+For more information about Illumina SAV, see [the Illumina support page](https://support.illumina.com/sequencing/sequencing_software/sequencing_analysis_viewer_sav/downloads.html).
 
 ## Description
 
-The MultiQC_SAV plugin parses the InterOp files in an Illumina Sequencer output directory and generates tables and graphs of the most important metrics
+The MultiQC_SAV plugin parses the InterOp files in an Illumina sequencer output directory and generates tables and graphs of the most important sequencing run QC metrics, including read and lane summaries, Q-score heatmaps and histograms, per-cycle intensities, `% PF vs % Occupied` scatter plots, and interactive flowcell per-tile intensity maps.
 
 ## Example
 
-An example report can be found [here](docs/example/NextSeq500_report.html)
+An example report can be found [here](https://github.com/MultiQC/MultiQC_SAV/blob/main/docs/example/NextSeq500_report.html).
 
 ## Installation
 
-This plugin can be installed using the following methods
+This plugin can be installed using any of the following methods:
 
-- using `pip`:
+- Using `pip`:
 
 ```bash
-pip install --upgrade --force-reinstall git+https://github.com/MultiQC/MultiQC_SAV.git
+pip install multiqc_sav
 ```
 
-- using `conda`:
+- Using `conda` / `mamba`:
 
 ```bash
 conda install -c bioconda multiqc_sav
 ```
 
-- using `setuptools`:
+- Using Docker (pre-built multi-arch image with MultiQC + MultiQC_SAV):
 
 ```bash
-git clone https://github.com/MultiQC/MultiQC_SAV
+docker pull ghcr.io/multiqc/multiqc_sav:latest
+```
+
+- From source:
+
+```bash
+git clone https://github.com/MultiQC/MultiQC_SAV.git
 cd MultiQC_SAV
-python setup.py install
+pip install .
 ```
 
 ## Usage
 
-This plugin adds a QC module and searches for the `RunInfo.xml` and `RunParameters.xml` files. It tries to infer if all required files are present. No special params are needed.
+This plugin adds the `SAV` QC module and searches for `RunInfo.xml` alongside an `InterOp/*.bin` directory. No special parameters are needed.
 
 ### Required files
 
-The illumina directory should contain the following files the directory structure as dictated by the sequencer
+The Illumina run directory should follow the standard sequencer output structure:
 
 ```bash
 illumina_dir
 ├── InterOp
-│   ├── *.bin
+│   └── *.bin
 ├── RunInfo.xml
-├── RunParameters.xml
-
+└── RunParameters.xml  # optional
 ```
 
 ### Contributors
