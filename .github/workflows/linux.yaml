@@ -33,6 +33,9 @@ jobs:
       - name: Install MultiQC_SAV
         run: pip install .
 
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
       - name: Make test output dir
         run: mkdir test_output
 

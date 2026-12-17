@@ -15,11 +15,13 @@ from typing import Any
 import interop
 import numpy as np
 import pandas as pd
-from interop import py_interop_plot
+from interop import py_interop_plot, py_interop_run
 from multiqc import config
 from multiqc.base_module import BaseMultiqcModule, ModuleNoSamplesFound
 from multiqc.plots import bargraph, heatmap, linegraph, scatter, table
 from multiqc.utils import mqc_colour
+
+from .flowcell import add_flowcell_section
 
 log = logging.getLogger(__name__)
 
@@ -547,11 +549,16 @@ def _add_qscore_sections(module: SAVModule, run_metrics: Any, run_name: str) -> 
 
 
 def _add_imaging_sections(module: SAVModule, run_metrics: Any, run_name: str) -> None:
-    """Add imaging-related sections (intensity per cycle, % PF vs % occupied)."""
+    """Add imaging-related sections (intensity per cycle, % PF vs % occupied, flowcell map)."""
     log.info(f"Gathering imaging metrics for {run_name}")
 
     try:
         imaging = pd.DataFrame(interop.imaging(run_metrics))
+    except (ValueError, TypeError, py_interop_run.base_exception) as e:
+        log.debug("Could not load imaging metrics: %s", e)
+        return
+
+    try:
         plot_data = _parse_imaging_table(imaging)
 
         # Intensity per cycle plot
@@ -573,6 +580,11 @@ def _add_imaging_sections(module: SAVModule, run_metrics: Any, run_name: str) ->
             )
     except (ValueError, TypeError) as e:
         log.debug("Could not generate imaging plots: %s", e)  # noqa: PD011
+
+    try:
+        add_flowcell_section(module, run_metrics, run_name, imaging)
+    except (ValueError, TypeError, RuntimeError, py_interop_run.base_exception) as e:
+        log.debug("Could not generate flowcell tile intensity map: %s", e)
 
 
 def _parse_read_summary(
