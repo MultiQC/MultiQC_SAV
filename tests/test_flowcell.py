@@ -240,6 +240,9 @@ class TestFlowcellIntensities(unittest.TestCase):
             def run_info(self) -> Any:
                 return _BrokenRunInfo()
 
+            def extended_tile_metric_set(self) -> Any:
+                raise py_interop_plot.invalid_filter_option("simulated interop failure")
+
         rm = _load_run_metrics("MiSeq")
         imaging = pd.DataFrame(interop.imaging(rm))
         mod = _RecordingModule()
@@ -375,7 +378,7 @@ class TestFlowcellRenderer(unittest.TestCase):
         html_out = render_flowcell_html(data, widget_id="sav-flowcell-miseq")
 
         self.assertIn("is-invalid", html_out)
-        widen_idx = html_out.index("if (zmin === zmax)")
+        widen_idx = html_out.index("if (zmax - zmin < 0.1)")
         min_assign_idx = html_out.index("minEl.value = zmin.toFixed(1)")
         self.assertLess(widen_idx, min_assign_idx)
 
@@ -404,6 +407,34 @@ class TestFlowcellRenderer(unittest.TestCase):
         id2 = re.search(r'id="(sav-flowcell-[^"]+)-plot"', mod2.sections[0]["content"])
         assert id1 is not None and id2 is not None
         self.assertNotEqual(id1.group(1), id2.group(1))
+
+    def test_trailing_underscore_run_name_produces_clean_anchor_and_handles_none_cust_config(self) -> None:
+        rm = _load_run_metrics("MiSeq")
+        imaging = pd.DataFrame(interop.imaging(rm))
+        mod = _RecordingModule()
+        mod.mod_cust_config = None  # type: ignore[assignment]
+
+        add_flowcell_section(mod, rm, "run_1", imaging)
+        add_flowcell_section(mod, rm, "run_2_", imaging)
+
+        self.assertFalse(mod.sections[1]["anchor"].endswith("_"))
+
+    def test_median_view_excludes_non_positive_cycles(self) -> None:
+        rm = _load_run_metrics("MiSeq")
+        imaging = pd.DataFrame(interop.imaging(rm))
+        base = extract_flowcell_intensities(rm, "MiSeq", imaging)
+        assert base is not None
+        base_med = {v.id: v for v in base.views}["median"].values["A"][0][0][0]
+
+        bad_row = imaging[(imaging["Lane"] == 1) & (imaging["Tile"] == 1101) & (imaging["Cycle"] == 1)].copy()
+        bad_row["Cycle"] = 0
+        bad_row["P90/A"] = 999_999.0
+        corrupted = pd.concat([bad_row] * 500 + [imaging], ignore_index=True)
+
+        filtered = extract_flowcell_intensities(rm, "MiSeq", corrupted)
+        assert filtered is not None
+        filtered_med = {v.id: v for v in filtered.views}["median"].values["A"][0][0][0]
+        self.assertEqual(filtered_med, base_med)
 
     def test_single_surface_hides_bottom_surface_option(self) -> None:
         rm_single = _load_run_metrics("MiSeqI100")
