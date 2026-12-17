@@ -27,7 +27,8 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip setuptools wheel
-          pip install multiqc
+          # MultiQC <=1.35 pins kaleido==0.2.1 without capping plotly<6.1 (fixed upstream in MultiQC#3633)
+          pip install multiqc "plotly<6.1"
 
       - name: Install MultiQC_SAV
         run: pip install .
