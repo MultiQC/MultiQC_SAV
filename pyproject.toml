@@ -1,13 +1,13 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "multiqc_sav"
-version = "0.1.0"
+version = "0.2.0"
 description = "MultiQC plugin for Illumina SAV InterOp visualizations"
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
 authors = [
     {name = "Matthias De Smet", email = "matthias.desmet@ugent.be"},
 ]
@@ -17,22 +17,22 @@ classifiers = [
     "Environment :: Console",
     "Environment :: Web Environment",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
     "Natural Language :: English",
     "Operating System :: MacOS :: MacOS X",
     "Operating System :: POSIX",
     "Operating System :: Unix",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering",
     "Topic :: Scientific/Engineering :: Bio-Informatics",
     "Topic :: Scientific/Engineering :: Visualization",
 ]
-requires-python = ">=3.9"
+# Avoid cPython bug in 3.14.1 - https://github.com/python/cpython/issues/142214
+requires-python = ">=3.10, !=3.14.1"
 dependencies = [
     "multiqc>=1.25",
     "pandas",
@@ -74,7 +74,7 @@ ignore_missing_imports = true
 
 [tool.pixi.workspace]
 channels = ["conda-forge","bioconda"]
-platforms = ["linux-64"]
+platforms = ["linux-64", "osx-arm64"]
 
 [tool.pixi.pypi-dependencies]
 multiqc_sav = { path = ".", editable = true }
@@ -82,8 +82,8 @@ multiqc_sav = { path = ".", editable = true }
 [tool.pixi.tasks]
 
 [tool.pixi.dependencies]
-ruff = ">=0.14.8,<0.15"
+ruff = ">=0.14.8"
 multiqc = ">=1.32,<2"
 pandas = ">=2.3.3,<3"
 numpy = ">=2.3.5,<3"
-pip = ">=25.3,<26"
+pip = ">=25.3"

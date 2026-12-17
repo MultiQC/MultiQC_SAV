@@ -10,7 +10,7 @@ import glob
 import logging
 import os
 import re
-from typing import Any, Optional
+from typing import Any
 
 import interop
 import numpy as np
@@ -604,7 +604,7 @@ def _parse_lane_summary(data: pd.DataFrame) -> dict:
     return table_data
 
 
-def _parse_reads(reads_df: pd.DataFrame, key_prefix: Optional[str] = None) -> dict:
+def _parse_reads(reads_df: pd.DataFrame, key_prefix: str | None = None) -> dict:
     """Utility function to parse a reads DataFrame to dict."""
     reads_dict: dict = {}
     reads_df = reads_df.set_index("ReadNumber")
