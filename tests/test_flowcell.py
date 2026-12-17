@@ -251,7 +251,7 @@ class TestFlowcellIntensities(unittest.TestCase):
         self.assertEqual(mod.sections, [])
 
         # _add_imaging_sections must also catch interop base_exception without crashing
-        _add_imaging_sections(mod, _BrokenRunMetrics(), "broken")  # type: ignore[arg-type]
+        _add_imaging_sections(mod, _BrokenRunMetrics(), "broken")
 
     def test_zero_intensity_preserved_and_nan_becomes_none(self) -> None:
         rm = _load_run_metrics("MiSeq")
@@ -318,7 +318,7 @@ class _RecordingModule:
 
     def __init__(self, custom_anchor: str | None = None) -> None:
         self.sections: list[dict[str, Any]] = []
-        self.mod_cust_config: dict[str, Any] = {"anchor": custom_anchor} if custom_anchor else {}
+        self.mod_cust_config: dict[str, Any] | None = {"anchor": custom_anchor} if custom_anchor else {}
 
     def add_section(self, **kwargs: Any) -> None:
         self.sections.append(kwargs)
@@ -412,12 +412,23 @@ class TestFlowcellRenderer(unittest.TestCase):
         rm = _load_run_metrics("MiSeq")
         imaging = pd.DataFrame(interop.imaging(rm))
         mod = _RecordingModule()
-        mod.mod_cust_config = None  # type: ignore[assignment]
+        mod.mod_cust_config = None
 
-        add_flowcell_section(mod, rm, "run_1", imaging)
-        add_flowcell_section(mod, rm, "run_2_", imaging)
+        add_flowcell_section(mod, rm, "run_1", imaging, total_runs=2)
+        add_flowcell_section(mod, rm, "run_2_", imaging, total_runs=2)
 
+        self.assertEqual(mod.sections[0]["name"], "Flowcell Tile Intensities (run_1)")
+        self.assertEqual(mod.sections[0]["anchor"], "sav-flowcell-intensities-1-run_1")
         self.assertFalse(mod.sections[1]["anchor"].endswith("_"))
+
+    def test_nullable_cycle_dtype_with_na_does_not_raise(self) -> None:
+        rm = _load_run_metrics("MiSeq")
+        imaging = pd.DataFrame(interop.imaging(rm))
+        imaging["Cycle"] = imaging["Cycle"].astype("Int64")
+        imaging.loc[imaging.index[0], "Cycle"] = pd.NA
+
+        result = extract_flowcell_intensities(rm, "MiSeq", imaging)
+        self.assertIsNotNone(result)
 
     def test_median_view_excludes_non_positive_cycles(self) -> None:
         rm = _load_run_metrics("MiSeq")

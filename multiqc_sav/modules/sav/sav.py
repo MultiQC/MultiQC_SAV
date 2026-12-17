@@ -9,20 +9,21 @@ import html
 import logging
 import math
 import os
+from dataclasses import dataclass
 from typing import Any
 
 import interop
 import numpy as np
 import pandas as pd
 from interop import py_interop_plot, py_interop_run, py_interop_summary
-from multiqc import config
 from multiqc.base_module import BaseMultiqcModule, ModuleNoSamplesFound
 from multiqc.plots import bargraph, heatmap, linegraph, table
 from multiqc.plots.table_object import ColumnDict, ValueT
 from multiqc.types import ColumnKey, LoadedFileDict, SampleName
 from multiqc.utils import mqc_colour
 
-from .flowcell import _json_for_script, _sanitize_slug, add_flowcell_section
+from .flowcell import SectionHost, add_flowcell_section, json_for_script, sanitize_slug, widget_anchor_prefix
+from .headers import get_summary_headers
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +37,29 @@ VALID_METRIC_GROUPS: list[str] = [
     "QCollapsed",
     "EmpiricalPhasing",
     "ExtendedTile",
+    "SummaryRun",
 ]
+
+
+@dataclass(frozen=True)
+class _LaneReadEntry:
+    """Per-lane, per-read cluster/read counts used to build the lane bargraph."""
+
+    lane: int
+    is_index: bool
+    reads: float
+    reads_pf: float
+
+
+@dataclass(frozen=True)
+class _RunSummary:
+    """Single-pass InterOp run summary decomposed for tables, plots, and General Stats."""
+
+    read_data: dict[str, dict[str, float]]
+    lane_data: dict[str, dict[str, float]]
+    lane_entries: list[_LaneReadEntry]
+    total_data: dict[str, float]
+
 
 _CHANNEL_COLORS: dict[str, str] = {
     "red": "#d62728",
@@ -49,205 +72,6 @@ _CHANNEL_COLORS: dict[str, str] = {
 }
 
 
-def _get_summary_headers() -> dict[str, ColumnDict]:
-    """Build summary table header definitions using current MultiQC config settings."""
-    base_mult = config.base_count_multiplier
-    read_mult = config.read_count_multiplier
-    return {
-        "Error Rate": {
-            "title": "Error Rate (%)",
-            "description": "The calculated error rate, as determined by a PhiX spike-in",
-            "min": 0,
-            "max": 100,
-            "suffix": "%",
-            "format": "{:,.2f}",
-            "scale": "OrRd",
-        },
-        "Error Rate 35": {
-            "title": "Error Rate 35 (%)",
-            "description": "The calculated error rate for cycles 1-35.",
-            "min": 0,
-            "max": 100,
-            "suffix": "%",
-            "format": "{:,.2f}",
-            "scale": "OrRd",
-            "hidden": True,
-        },
-        "Error Rate 50": {
-            "title": "Error Rate 50 (%)",
-            "description": "The calculated error rate for cycles 1-50.",
-            "min": 0,
-            "max": 100,
-            "suffix": "%",
-            "format": "{:,.2f}",
-            "scale": "OrRd",
-            "hidden": True,
-        },
-        "Error Rate 75": {
-            "title": "Error Rate 75 (%)",
-            "description": "The calculated error rate for cycles 1-75.",
-            "min": 0,
-            "max": 100,
-            "suffix": "%",
-            "format": "{:,.2f}",
-            "scale": "OrRd",
-            "hidden": True,
-        },
-        "Error Rate 100": {
-            "title": "Error Rate 100 (%)",
-            "description": "The calculated error rate for cycles 1-100.",
-            "min": 0,
-            "max": 100,
-            "suffix": "%",
-            "format": "{:,.2f}",
-            "scale": "OrRd",
-            "hidden": True,
-        },
-        "First Cycle Intensity": {
-            "title": "Intensity Cycle 1",
-            "description": "The average intensity measured at the first cycle",
-            "scale": "Blues",
-        },
-        "% Aligned": {
-            "title": "Aligned (%)",
-            "description": "Percentage of reads that aligned to the PhiX genome",
-            "suffix": "%",
-            "min": 0,
-            "max": 100,
-            "format": "{:,.2f}",
-            "scale": "RdYlGn",
-        },
-        "% >= Q30": {
-            "title": "% >= Q30",
-            "description": "Percentage of reads with quality phred score of 30 or above",
-            "min": 0,
-            "max": 100,
-            "suffix": "%",
-            "format": "{:,.2f}",
-            "scale": "RdYlGn",
-        },
-        "% Occupancy Proxy": {
-            "title": "Occupancy Proxy (%)",
-            "suffix": "%",
-            "format": "{:,.2f}",
-            "scale": "Blues",
-        },
-        "% Occupied": {
-            "title": "Occupied (%)",
-            "description": "The percentage of nanowells occupied by clusters, +/- 1 standard deviation.",
-            "suffix": "%",
-            "format": "{:,.2f}",
-            "scale": "Blues",
-        },
-        "Projected Yield G": {
-            "title": f"Projected Yield ({config.base_count_prefix})",
-            "description": f"The expected number of bases sequenced ({config.base_count_desc} base pairs over all usable cycles)",
-            "shared_key": "base_count",
-            "modify": lambda x: (float(x) * 1_000_000_000.0) * base_mult,
-            "scale": "Greens",
-            "hidden": True,
-        },
-        "Yield G": {
-            "title": f"Yield ({config.base_count_prefix})",
-            "description": f"The number of bases sequenced ({config.base_count_desc} base pairs over all usable cycles)",
-            "shared_key": "base_count",
-            "modify": lambda x: (float(x) * 1_000_000_000.0) * base_mult,
-            "scale": "Greens",
-        },
-        "Cluster Count": {
-            "title": f"Clusters ({config.read_count_prefix})",
-            "description": f"Number of clusters ({config.read_count_desc})",
-            "shared_key": "cluster_count",
-            "modify": lambda x: float(x) * read_mult,
-            "scale": "Blues",
-        },
-        "Cluster Count Pf": {
-            "title": f"Clusters PF ({config.read_count_prefix})",
-            "description": f"Number of clusters passing filter ({config.read_count_desc})",
-            "shared_key": "cluster_count",
-            "modify": lambda x: float(x) * read_mult,
-            "scale": "Blues",
-        },
-        "% Pf": {
-            "title": "Reads PF (%)",
-            "description": "Percentage of clusters passing filter",
-            "min": 0,
-            "max": 100,
-            "suffix": "%",
-            "format": "{:,.2f}",
-            "scale": "RdYlGn",
-        },
-        "Density": {
-            "title": "Density (K/mm2)",
-            "description": "The density of clusters (in thousands per mm2) detected by image analysis.",
-            "modify": lambda x: float(x) / 1000.0,
-            "scale": "Purples",
-            "hidden": True,
-        },
-        "Density Pf": {
-            "title": "Density PF (K/mm2)",
-            "description": "The density of clusters PF (in thousands per mm2) detected by image analysis.",
-            "modify": lambda x: float(x) / 1000.0,
-            "scale": "Purples",
-            "hidden": True,
-        },
-        "Phasing": {
-            "title": "Phasing",
-            "description": "The value used by RTA for the percentage of molecules in a cluster for which sequencing falls behind (phasing) the current cycle within a read.",
-            "scale": "OrRd",
-        },
-        "Phasing Offset": {
-            "title": "Phasing Offset",
-            "description": "The best-fit offset of the phasing corrections, calculated from the entire read.",
-            "scale": "Greys",
-            "hidden": True,
-        },
-        "Phasing Slope": {
-            "title": "Phasing Slope",
-            "description": "The best-fit slope of the phasing corrections, calculated from the entire read.",
-            "scale": "Greys",
-            "hidden": True,
-        },
-        "Prephasing": {
-            "title": "Prephasing",
-            "description": "The value used by RTA for the percentage of molecules in a cluster for which sequencing jumps ahead (prephasing) the current cycle within a read.",
-            "scale": "OrRd",
-        },
-        "Prephasing Offset": {
-            "title": "Prephasing Offset",
-            "description": "The best-fit offset of the prephasing corrections, calculated from the entire read.",
-            "scale": "Greys",
-            "hidden": True,
-        },
-        "Prephasing Slope": {
-            "title": "Prephasing Slope",
-            "description": "The best-fit slope of the prephasing corrections, calculated from the entire read.",
-            "scale": "Greys",
-            "hidden": True,
-        },
-        "Reads": {
-            "title": f"{config.read_count_prefix} Reads",
-            "description": f"The number of reads ({config.read_count_desc})",
-            "shared_key": "read_count",
-            "modify": lambda x: float(x) * read_mult,
-            "scale": "Blues",
-        },
-        "Reads Pf": {
-            "title": f"{config.read_count_prefix} PF Reads",
-            "description": f"The number of passing filter reads ({config.read_count_desc})",
-            "shared_key": "read_count",
-            "modify": lambda x: float(x) * read_mult,
-            "scale": "Blues",
-        },
-        "Tile Count": {
-            "title": "Tiles",
-            "description": "The number of tiles per lane.",
-            "scale": "Greys",
-            "hidden": True,
-        },
-    }
-
-
 def _extract_summary_row(summary_obj: Any, column_map: dict[str, tuple[str, Any]], run_info: Any) -> dict[str, float]:
     """Extract finite numeric columns from an InterOp summary object."""
     row: dict[str, float] = {}
@@ -257,7 +81,7 @@ def _extract_summary_row(summary_obj: Any, column_map: dict[str, tuple[str, Any]
         val = getattr(summary_obj, method_name)()
         if hasattr(val, "mean"):
             val = val.mean()
-        if len(subcols) > 1:
+        if subcols:
             for sub_name, sub_val in zip(subcols, val):
                 fval = float(sub_val)
                 if math.isfinite(fval):
@@ -269,10 +93,10 @@ def _extract_summary_row(summary_obj: Any, column_map: dict[str, tuple[str, Any]
     return row
 
 
-def _summarize_run(run_metrics: Any) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, float]]:
-    """Run InterOp summarization once and return (read_data, lane_data, total_data)."""
+def _summarize_run(run_metrics: Any) -> _RunSummary:
+    """Run InterOp summarization once and return structured read, lane, and total summaries."""
     if run_metrics.empty():
-        return {}, {}, {}
+        return _RunSummary({}, {}, [], {})
 
     run_summary = py_interop_summary.run_summary()
     py_interop_summary.summarize_run_metrics(run_metrics, run_summary, False, False)
@@ -283,8 +107,9 @@ def _summarize_run(run_metrics: Any) -> tuple[dict[str, dict[str, Any]], dict[st
     total_col_map = interop.summary_columns("Total", ret_dict=True)
     nonindex_col_map = interop.summary_columns("NonIndex", ret_dict=True)
 
-    read_data: dict[str, dict[str, Any]] = {}
-    lane_data: dict[str, dict[str, Any]] = {}
+    read_data: dict[str, dict[str, float]] = {}
+    lane_data: dict[str, dict[str, float]] = {}
+    lane_entries: list[_LaneReadEntry] = []
 
     for read_idx in range(run_summary.size()):
         read_summary = run_summary.at(read_idx)
@@ -302,9 +127,16 @@ def _summarize_run(run_metrics: Any) -> tuple[dict[str, dict[str, Any]], dict[st
             lane_num = int(lane_summary.lane())
             lane_row = _extract_summary_row(lane_summary, lane_col_map, run_info)
             if lane_row:
-                lane_row["Lane"] = lane_num
-                lane_row["IsIndex"] = is_index
                 lane_data[f"Lane {lane_num} - {read_label}"] = lane_row
+                if "Reads" in lane_row and "Reads Pf" in lane_row:
+                    lane_entries.append(
+                        _LaneReadEntry(
+                            lane=lane_num,
+                            is_index=is_index,
+                            reads=lane_row["Reads"],
+                            reads_pf=lane_row["Reads Pf"],
+                        )
+                    )
 
     nonindex_row = _extract_summary_row(run_summary.nonindex_summary(), nonindex_col_map, run_info)
     if nonindex_row:
@@ -318,7 +150,7 @@ def _summarize_run(run_metrics: Any) -> tuple[dict[str, dict[str, Any]], dict[st
         if clusters and clusters > 0 and clusters_pf is not None:
             total_data["% Pf"] = 100.0 * clusters_pf / clusters
 
-    return read_data, lane_data, total_data
+    return _RunSummary(read_data, lane_data, lane_entries, total_data)
 
 
 def _scope_section(
@@ -334,7 +166,7 @@ def _scope_section(
     """Return unique (name, anchor, plot_id, title) scoped per run when multiple runs exist."""
     if total_runs <= 1 and run_idx == 1:
         return base_name, base_anchor, base_id, base_title
-    slug = _sanitize_slug(run_name, "run")
+    slug = sanitize_slug(run_name, "run")
     suffix = f"-{run_idx}-{slug}"
     escaped_run = html.escape(run_name)
     return (
@@ -345,47 +177,34 @@ def _scope_section(
     )
 
 
-def _clusters_lane_plot(lane_data: dict[str, dict[str, Any]], *, plot_id: str, title: str) -> Any:
+def _clusters_lane_plot(lane_entries: list[_LaneReadEntry], *, plot_id: str, title: str) -> Any:
     """Generate stacked bar plot of total Clusters and non-index Reads per lane."""
+    valid_entries = [e for e in lane_entries if math.isfinite(e.reads) and math.isfinite(e.reads_pf)]
+    if not valid_entries:
+        return None
+
     cluster_data: dict[str, dict[str, float]] = {}
     read_data: dict[str, dict[str, float]] = {}
-    has_non_index = any(not row.get("IsIndex", False) for row in lane_data.values() if row.get("Lane") is not None)
+    has_non_index = any(not e.is_index for e in valid_entries)
 
-    for value in lane_data.values():
-        lane = value.get("Lane")
-        if lane is None:
-            continue
-        lane_key = f"Lane {int(lane)}"
+    for entry in valid_entries:
+        lane_key = f"Lane {entry.lane}"
+        diff_val = max(0.0, entry.reads - entry.reads_pf)
 
         # In InterOp Lane summaries, `Reads` / `Reads Pf` equal total lane clusters / PF clusters
         # repeated on every read row; `Cluster Count` is the per-tile average.
-        lane_clusters = value.get("Reads")
-        lane_clusters_pf = value.get("Reads Pf")
-        if lane_clusters is None or lane_clusters_pf is None:
-            continue
-        if not (math.isfinite(float(lane_clusters)) and math.isfinite(float(lane_clusters_pf))):
-            continue
-
-        total_val = float(lane_clusters)
-        pf_val = float(lane_clusters_pf)
-        diff_val = max(0.0, total_val - pf_val)
-
         if lane_key not in cluster_data:
             cluster_data[lane_key] = {
-                "clusters_pf": pf_val,
+                "clusters_pf": entry.reads_pf,
                 "clusters_diff": diff_val,
             }
 
-        is_index = bool(value.get("IsIndex", False))
-        if not has_non_index or not is_index:
+        if not has_non_index or not entry.is_index:
             if lane_key not in read_data:
-                read_data[lane_key] = {"reads_pf": pf_val, "reads_diff": diff_val}
+                read_data[lane_key] = {"reads_pf": entry.reads_pf, "reads_diff": diff_val}
             else:
-                read_data[lane_key]["reads_pf"] += pf_val
+                read_data[lane_key]["reads_pf"] += entry.reads_pf
                 read_data[lane_key]["reads_diff"] += diff_val
-
-    if not cluster_data:
-        return None
 
     cats = [
         {"clusters_pf": {"name": "Clusters PF"}, "clusters_diff": {"name": "Clusters not PF"}},
@@ -459,7 +278,8 @@ def _build_qscore_histogram_data(run_metrics: Any) -> tuple[dict[str, dict[int, 
                 hist[q] = count
 
         if hist:
-            label = str(series.title() or bar_data.title() or f"Series {i + 1}")
+            fallback_title = bar_data.title() if bar_data.size() == 1 else f"Series {i + 1}"
+            label = str(series.title() or fallback_title or f"Series {i + 1}")
             series_map[label] = hist
 
     if not series_map:
@@ -530,14 +350,22 @@ def _render_occ_vs_pf_html(occ_pf_by_lane: dict[str, list[dict[str, float | int]
     ]
 
     wid = html.escape(widget_id, quote=True)
-    payload_json = _json_for_script({"lanes": lanes_payload})
-    widget_id_js = _json_for_script(widget_id)
+    payload_json = json_for_script({"lanes": lanes_payload})
+    widget_id_js = json_for_script(widget_id)
     return f"""<div class="sav-occ-pf-widget" id="{wid}-container">
   <div id="{wid}-plot" style="width: 100%;"></div>
   <script type="application/json" id="{wid}-data">{payload_json}</script>
   <script type="text/javascript">
   (function () {{
     var wid = {widget_id_js};
+    function escapeHtml(value) {{
+      return String(value)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }}
     function init() {{
       var dataEl = document.getElementById(wid + "-data");
       var plotEl = document.getElementById(wid + "-plot");
@@ -564,7 +392,7 @@ def _render_occ_vs_pf_html(occ_pf_by_lane: dict[str, list[dict[str, float | int]
             customdata: lane.tiles,
             marker: {{ color: lane.color, size: 5, opacity: 0.75 }},
             hovertemplate:
-              lane.name + " · Tile %{{customdata}}<br>" +
+              escapeHtml(lane.name) + " · Tile %{{customdata}}<br>" +
               "% Occupied: %{{x:.2f}}%<br>" +
               "% Passing Filter: %{{y:.2f}}%<extra></extra>"
           }};
@@ -645,7 +473,13 @@ class SAVModule(BaseMultiqcModule):
                 log.debug("No InterOp directory found in %s", run_dir)
                 continue
 
-            if not any(entry.name.endswith(".bin") for entry in os.scandir(interop_dir) if entry.is_file()):
+            try:
+                with os.scandir(interop_dir) as entries:
+                    has_bin = any(entry.name.endswith(".bin") and entry.is_file() for entry in entries)
+            except OSError as e:
+                log.debug("Could not scan InterOp directory %s: %s", interop_dir, e)
+                continue
+            if not has_bin:
                 log.debug("No InterOp .bin files found in %s", interop_dir)
                 continue
 
@@ -705,12 +539,16 @@ def _add_summary_sections(
     """Add read summary table, lane summary table, and clusters/reads per lane plot."""
     log.info(f"Gathering summary metrics for {run_name}")
     try:
-        read_data, lane_data, total_data = _summarize_run(run_metrics)
+        summary = _summarize_run(run_metrics)
     except (ValueError, TypeError, KeyError, py_interop_run.base_exception) as e:
         log.debug("Could not summarize run %s: %s", run_name, e)
         return {}
 
-    all_headers = _get_summary_headers()
+    read_data = summary.read_data
+    lane_data = summary.lane_data
+    total_data = summary.total_data
+
+    all_headers = get_summary_headers()
 
     if read_data:
         read_headers = {h: all_headers[h] for h in interop.summary_columns(level="Read") if h in all_headers}
@@ -750,13 +588,12 @@ def _add_summary_sections(
             base_id="sav-lane-metrics-summary-table",
             base_title="SAV: Lane Metrics Summary",
         )
-        lane_table_rows = {k: {ck: cv for ck, cv in v.items() if ck != "IsIndex"} for k, v in lane_data.items()}
         module.add_section(
             name=name,
             anchor=anchor,
             description="Summary metrics per Lane per Read",
             plot=table.plot(
-                lane_table_rows,
+                lane_data,
                 lane_headers,
                 pconfig={
                     "title": title,
@@ -776,7 +613,7 @@ def _add_summary_sections(
             base_id="sav-summary-clusters-reads-lane-plot",
             base_title="SAV: Cluster/Reads per Lane",
         )
-        clusters_plot = _clusters_lane_plot(lane_data, plot_id=c_id, title=c_title)
+        clusters_plot = _clusters_lane_plot(summary.lane_entries, plot_id=c_id, title=c_title)
         if clusters_plot is not None:
             module.add_section(
                 name=c_name,
@@ -883,7 +720,7 @@ def _add_qscore_sections(
 
 
 def _add_imaging_sections(
-    module: SAVModule,
+    module: SectionHost,
     run_metrics: Any,
     run_name: str,
     run_idx: int = 1,
@@ -934,9 +771,7 @@ def _add_imaging_sections(
                 base_id="sav-pf-vs-occ-plot",
                 base_title="SAV: % Passing Filter vs % Occupied",
             )
-            cust_anchor = (getattr(module, "mod_cust_config", None) or {}).get("anchor")
-            anchor_prefix = f"{_sanitize_slug(str(cust_anchor), 'sav')}-" if cust_anchor else ""
-            widget_id = f"{anchor_prefix}{plot_id}"
+            widget_id = f"{widget_anchor_prefix(module)}{plot_id}"
             module.add_section(
                 name=name,
                 anchor=anchor,
@@ -948,7 +783,7 @@ def _add_imaging_sections(
 
     try:
         imaging = pd.DataFrame(interop.imaging(run_metrics))
-        add_flowcell_section(module, run_metrics, run_name, imaging)
+        add_flowcell_section(module, run_metrics, run_name, imaging, total_runs=total_runs)
     except (ValueError, TypeError, RuntimeError, py_interop_run.base_exception) as e:
         log.debug("Could not generate flowcell tile intensity map: %s", e)
 
@@ -968,7 +803,7 @@ def _add_general_stats(module: SAVModule) -> None:
     if not module.sav_data:
         return
 
-    summary_headers = _get_summary_headers()
+    summary_headers = get_summary_headers()
     headers: dict[str, ColumnDict] = {
         "% >= Q30": summary_headers["% >= Q30"].copy(),
         "Yield G": summary_headers["Yield G"].copy(),

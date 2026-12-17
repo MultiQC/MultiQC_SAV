@@ -13,6 +13,7 @@ from typing import Any
 import interop
 from multiqc import config
 
+from multiqc_sav.modules.sav.headers import get_summary_headers
 from multiqc_sav.modules.sav.sav import (
     VALID_METRIC_GROUPS,
     _build_qscore_heatmap_data,
@@ -20,7 +21,7 @@ from multiqc_sav.modules.sav.sav import (
     _clusters_lane_plot,
     _extract_intensity_by_cycle,
     _extract_occ_vs_pf,
-    _get_summary_headers,
+    _LaneReadEntry,
     _render_occ_vs_pf_html,
     _summarize_run,
 )
@@ -42,7 +43,10 @@ class TestSavSummariesAndHeaders(unittest.TestCase):
     def test_summarize_run_single_pass_returns_read_lane_and_total(self) -> None:
         rm = _load_run_metrics("NovaSeqX")
 
-        read_data, lane_data, total_data = _summarize_run(rm)
+        summary = _summarize_run(rm)
+        read_data = summary.read_data
+        lane_data = summary.lane_data
+        total_data = summary.total_data
 
         self.assertIn("Read 1", read_data)
         self.assertIn("Read 2 (I)", read_data)
@@ -50,6 +54,21 @@ class TestSavSummariesAndHeaders(unittest.TestCase):
         self.assertIn("Total", read_data)
         self.assertIn("Lane 1 - Read 1", lane_data)
         self.assertIn("Lane 2 - Read 4", lane_data)
+        self.assertNotIn("IsIndex", lane_data["Lane 1 - Read 1"])
+        # SummaryRun metric group must be loaded so % Occupancy Proxy matches full read
+        full_rm = interop.read(run=str(TEST_DATA_DIR / "NovaSeqX"), finalize=True)
+        full_summary = _summarize_run(full_rm)
+        self.assertIn("% Occupancy Proxy", read_data["Total"])
+        self.assertAlmostEqual(
+            read_data["Total"]["% Occupancy Proxy"],
+            full_summary.read_data["Total"]["% Occupancy Proxy"],
+            places=4,
+        )
+        self.assertAlmostEqual(
+            total_data["% Occupied"],
+            full_summary.total_data["% Occupied"],
+            places=4,
+        )
         self.assertAlmostEqual(
             total_data["% Pf"], 100.0 * total_data["Cluster Count Pf"] / total_data["Cluster Count"], places=2
         )
@@ -62,7 +81,7 @@ class TestSavSummariesAndHeaders(unittest.TestCase):
         try:
             config.base_count_prefix = "Gb"
             config.base_count_multiplier = 1e-9
-            headers = _get_summary_headers()
+            headers = get_summary_headers()
         finally:
             config.base_count_prefix = orig_prefix
             config.base_count_multiplier = orig_mult
@@ -86,9 +105,9 @@ class TestSavSummariesAndHeaders(unittest.TestCase):
 
     def test_clusters_lane_plot_does_not_inflate_across_reads(self) -> None:
         rm = _load_run_metrics("NovaSeqX")
-        _, lane_data, _ = _summarize_run(rm)
+        summary = _summarize_run(rm)
 
-        plot = _clusters_lane_plot(lane_data, plot_id="sav-clusters-test", title="SAV: Clusters")
+        plot = _clusters_lane_plot(summary.lane_entries, plot_id="sav-clusters-test", title="SAV: Clusters")
         self.assertIsNotNone(plot)
         assert plot is not None
 
@@ -101,12 +120,22 @@ class TestSavSummariesAndHeaders(unittest.TestCase):
         cluster_total = sum(cat.data[l1_idx] for cat in ds_clusters.cats)
         read_total = sum(cat.data[l1_idx] for cat in ds_reads.cats)
 
-        lane1_r1_reads = lane_data["Lane 1 - Read 1"]["Reads"]
+        lane1_r1_reads = summary.lane_data["Lane 1 - Read 1"]["Reads"]
         self.assertAlmostEqual(cluster_total, lane1_r1_reads, delta=lane1_r1_reads * 0.001)
         self.assertAlmostEqual(read_total, 2 * lane1_r1_reads, delta=lane1_r1_reads * 0.001)
 
-    def test_clusters_lane_plot_returns_none_for_empty_data(self) -> None:
-        self.assertIsNone(_clusters_lane_plot({}, plot_id="sav-empty", title="Empty"))
+    def test_clusters_lane_plot_handles_empty_and_non_finite_non_index_rows(self) -> None:
+        self.assertIsNone(_clusters_lane_plot([], plot_id="sav-empty", title="Empty"))
+
+        # If non-index row is NaN while index row is valid, reads dataset must fall back cleanly
+        entries = [
+            _LaneReadEntry(lane=1, is_index=False, reads=float("nan"), reads_pf=float("nan")),
+            _LaneReadEntry(lane=1, is_index=True, reads=100.0, reads_pf=80.0),
+        ]
+        plot = _clusters_lane_plot(entries, plot_id="sav-nan-non-index", title="Fallback")
+        self.assertIsNotNone(plot)
+        assert plot is not None
+        self.assertEqual(plot.datasets[1].samples, ["Lane 1"])
 
 
 class TestSavQscoreAndImagingPlots(unittest.TestCase):
@@ -178,9 +207,10 @@ class TestSavQscoreAndImagingPlots(unittest.TestCase):
         ns6_occ = _extract_occ_vs_pf(_load_run_metrics("NovaSeq6000"))
         self.assertEqual(sum(len(pts) for pts in ns6_occ.values()), 3744)
 
-        # HTML widget must render 1 trace per lane via Plotly.react (no Kaleido blowup)
+        # HTML widget must render 1 trace per lane via Plotly.react (no Kaleido blowup) and escape hovertemplate
         html_out = _render_occ_vs_pf_html(ns6_occ, widget_id="sav-occ-pf-test")
         self.assertIn("Plotly.react", html_out)
+        self.assertIn("escapeHtml(lane.name)", html_out)
         match = re.search(
             r'<script type="application/json" id="sav-occ-pf-test-data">(.*?)</script>',
             html_out,
@@ -217,6 +247,8 @@ class TestSavMultiRunAndExports(unittest.TestCase):
 
             report_html = (Path(tmpdir) / "multiqc_report.html").read_text(encoding="utf-8")
             self.assertEqual(report_html.count('class="sav-flowcell-widget"'), 2)
+            self.assertIn("Flowcell Tile Intensities (MiSeq)", report_html)
+            self.assertIn("Flowcell Tile Intensities (NovaSeqX)", report_html)
 
             sav_txt = (Path(tmpdir) / "multiqc_data" / "multiqc_sav.txt").read_text(encoding="utf-8")
             self.assertIn("MiSeq", sav_txt)

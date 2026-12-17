@@ -17,8 +17,8 @@ log = logging.getLogger(__name__)
 _MODULE_WIDGET_COUNTS: WeakKeyDictionary[Any, int] = WeakKeyDictionary()
 
 
-class _SectionHost(Protocol):
-    """Minimal MultiQC module protocol needed to attach a flowcell section."""
+class SectionHost(Protocol):
+    """Minimal MultiQC module protocol needed to attach SAV report sections."""
 
     def add_section(
         self,
@@ -26,7 +26,8 @@ class _SectionHost(Protocol):
         name: str,
         anchor: str,
         description: str,
-        content: str,
+        plot: Any = None,
+        content: str = "",
     ) -> Any: ...
 
 
@@ -187,13 +188,13 @@ def extract_flowcell_intensities(
         return None
 
     p90_cols = [f"P90/{ch}" for ch in channels]
-    positive_imaging = imaging.loc[imaging["Cycle"] > 0]
+    positive_imaging = imaging.loc[imaging["Cycle"].gt(0).fillna(False)]
     views: list[IntensityView] = []
     for view_id, label, cycle in selected_views:
         if cycle is None:
             tile_table = positive_imaging.groupby(["Lane", "Tile"], sort=False)[p90_cols].median()
         else:
-            cycle_df = imaging.loc[imaging["Cycle"] == cycle, ["Lane", "Tile", *p90_cols]]
+            cycle_df = imaging.loc[imaging["Cycle"].eq(cycle).fillna(False), ["Lane", "Tile", *p90_cols]]
             tile_table = cycle_df.groupby(["Lane", "Tile"], sort=False)[p90_cols].first()
 
         views.append(
@@ -214,7 +215,7 @@ def extract_flowcell_intensities(
     )
 
 
-def _json_for_script(value: Any) -> str:
+def json_for_script(value: Any) -> str:
     """Serialize any JSON value safely for embedding inside HTML <script> tags."""
     raw = json.dumps(value, separators=(",", ":"), allow_nan=False)
     return (
@@ -248,7 +249,7 @@ def serialize_flowcell_payload(data: FlowcellIntensityData) -> str:
             for view in data.views
         ],
     }
-    return _json_for_script(payload)
+    return json_for_script(payload)
 
 
 def _next_widget_index(module: Any) -> int:
@@ -283,7 +284,7 @@ def render_flowcell_html(data: FlowcellIntensityData, widget_id: str) -> str:
             f"      </div>\n"
         )
 
-    widget_id_js = _json_for_script(widget_id)
+    widget_id_js = json_for_script(widget_id)
     return f"""<div class="sav-flowcell-widget" id="{wid}-container">
   <div class="d-flex flex-wrap align-items-center gap-3 mb-2">
     <div class="d-flex align-items-center gap-2">
@@ -574,16 +575,23 @@ def render_flowcell_html(data: FlowcellIntensityData, widget_id: str) -> str:
 """
 
 
-def _sanitize_slug(raw: str, fallback: str) -> str:
+def sanitize_slug(raw: str, fallback: str) -> str:
     """Convert an arbitrary identifier into a safe DOM/anchor slug."""
     return re.sub(r"[^a-zA-Z0-9_-]+", "-", raw).strip("-_").lower() or fallback
 
 
+def widget_anchor_prefix(module: object) -> str:
+    """Return a sanitized custom anchor prefix (with trailing dash) when configured on a module."""
+    cust_anchor = (getattr(module, "mod_cust_config", None) or {}).get("anchor")
+    return f"{sanitize_slug(str(cust_anchor), 'sav')}-" if cust_anchor else ""
+
+
 def add_flowcell_section(
-    module: _SectionHost,
+    module: SectionHost,
     run_metrics: Any,
     run_name: str,
     imaging: pd.DataFrame,
+    total_runs: int = 1,
 ) -> None:
     """Add an interactive flowcell per-tile intensity map section to the SAV module."""
     data = extract_flowcell_intensities(run_metrics, run_name, imaging)
@@ -592,12 +600,12 @@ def add_flowcell_section(
         return
 
     idx = _next_widget_index(module)
-    slug = _sanitize_slug(run_name, "run")
-    cust_anchor = (getattr(module, "mod_cust_config", None) or {}).get("anchor")
-    anchor_prefix = f"{_sanitize_slug(str(cust_anchor), 'sav')}-" if cust_anchor else ""
+    slug = sanitize_slug(run_name, "run")
+    anchor_prefix = widget_anchor_prefix(module)
     widget_id = f"sav-flowcell-{anchor_prefix}{idx}-{slug}"
-    anchor = "sav-flowcell-intensities" if idx == 1 else f"sav-flowcell-intensities-{idx}-{slug}"
-    name = "Flowcell Tile Intensities" if idx == 1 else f"Flowcell Tile Intensities ({html.escape(run_name)})"
+    scoped = total_runs > 1 or idx > 1
+    anchor = f"sav-flowcell-intensities-{idx}-{slug}" if scoped else "sav-flowcell-intensities"
+    name = f"Flowcell Tile Intensities ({html.escape(run_name)})" if scoped else "Flowcell Tile Intensities"
 
     module.add_section(
         name=name,

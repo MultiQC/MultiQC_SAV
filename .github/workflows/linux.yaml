@@ -53,6 +53,15 @@ jobs:
             test -f "test_output/$ds/multiqc_data/multiqc_sav.txt" || (echo "ERROR: SAV data missing for $ds" && exit 1)
           done
 
+      - name: Test default auto-discovery and explicit interop fallback
+        run: |
+          multiqc --strict --no-version-check test_data/NovaSeqX -o test_output/default_discovery
+          test -s test_output/default_discovery/multiqc_report.html
+          test -s test_output/default_discovery/multiqc_data/multiqc_sav.txt
+          test ! -f test_output/default_discovery/multiqc_data/multiqc_interop_summary.txt
+          multiqc --no-version-check -m interop test_data/MiSeq -o test_output/explicit_interop
+          test ! -f test_output/explicit_interop/multiqc_data/multiqc_sav.txt
+
       - name: Test multi-run report
         run: |
           multiqc --strict --no-version-check -m SAV test_data/MiSeq test_data/NovaSeqX -o test_output/multi_run

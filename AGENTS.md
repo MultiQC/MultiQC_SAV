@@ -18,6 +18,7 @@ MultiQC_SAV/
 │       └── sav/
 │           ├── __init__.py
 │           ├── sav.py              # Main SAV module, summaries, Q-score & imaging plots
+│           ├── headers.py          # MultiQC summary table column definitions
 │           └── flowcell.py         # Flowcell per-tile P90 intensity heatmap widget
 ├── tests/                          # Automated unit & MultiQC integration tests
 │   ├── test_flowcell.py
@@ -109,6 +110,7 @@ The plugin uses entry points in `pyproject.toml`:
 ```toml
 [project.entry-points."multiqc.hooks.v1"]
 before_config = "multiqc_sav.multiqc_sav:sav_execution_start"
+config_loaded = "multiqc_sav.multiqc_sav:sav_config_loaded"
 
 [project.entry-points."multiqc.modules.v1"]
 SAV = "multiqc_sav.modules.sav.sav:SAVModule"
@@ -116,12 +118,15 @@ SAV = "multiqc_sav.modules.sav.sav:SAVModule"
 
 ### Hook System
 
-`multiqc_sav.py` contains `sav_execution_start()`, which runs before config loading:
+`multiqc_sav.py` provides two MultiQC v1 hooks:
 
-- Logs the installed plugin version via `importlib.metadata`
-- Idempotently registers `SAV` (with `module_tag`: `DNA`, `RNA`, `BCL`, `Demultiplex`) in `top_modules` and `module_order`
-- Disables the built-in `interop` module unless explicitly requested via `-m interop`
-- Configures shared `RunInfo.xml` search patterns (`SAV/RunInfo` and `bclconvert/runinfo`)
+- `sav_execution_start()` (`before_config`):
+  - Logs `multiqc_sav.__version__`
+  - Idempotently registers `SAV` (with `module_tag`: `DNA`, `RNA`, `BCL`, `Demultiplex`) in `top_modules` and `module_order`
+  - Configures shared `RunInfo.xml` search patterns (`SAV/RunInfo` and `bclconvert/runinfo`)
+- `sav_config_loaded()` (`config_loaded`):
+  - Runs after user configs and CLI `-m`/`-e` options are loaded
+  - Appends `"interop"` to `config.exclude_modules` on default runs so `SAV` supersedes built-in `interop`, while preserving `-m interop`, `-e SAV`, and explicit module selections without mutating `config.avail_modules`
 
 ### Main Module
 

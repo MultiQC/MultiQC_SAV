@@ -38,23 +38,56 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Determine build mode
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
+          IS_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if [ "$EVENT_NAME" = "release" ] && [ "$REPO" = "MultiQC/MultiQC_SAV" ]; then
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            {
+              echo "tags<<EOF"
+              echo "ghcr.io/multiqc/multiqc_sav:${TAG_NAME}"
+              if [ "$IS_PRERELEASE" != "true" ]; then
+                echo "ghcr.io/multiqc/multiqc_sav:latest"
+              fi
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          elif [ "$REPO" = "MultiQC/MultiQC_SAV" ] && [ "$REF" = "refs/heads/main" ] \
+            && { [ "$EVENT_NAME" = "push" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; }; then
+            echo "mode=dev" >> "$GITHUB_OUTPUT"
+            echo "tags=ghcr.io/multiqc/multiqc_sav:dev" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=smoke" >> "$GITHUB_OUTPUT"
+            if [ "$EVENT_NAME" = "pull_request" ] && [ "$HEAD_REPO" = "$REPO" ]; then
+              echo "cache_to=type=gha,mode=max" >> "$GITHUB_OUTPUT"
+            else
+              echo "cache_to=" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
       - name: Set up QEMU
-        if: github.event_name != 'pull_request'
+        if: steps.mode.outputs.mode != 'smoke'
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request' && github.repository == 'MultiQC/MultiQC_SAV'
+        if: steps.mode.outputs.mode != 'smoke'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and smoke-test PR image
-        if: github.event_name == 'pull_request'
+      - name: Build image for smoke test
+        if: steps.mode.outputs.mode == 'smoke'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -62,10 +95,10 @@ jobs:
           load: true
           tags: multiqc_sav:pr
           cache-from: type=gha
-          cache-to: ${{ github.event.pull_request.head.repo.full_name == github.repository && 'type=gha,mode=max' || '' }}
+          cache-to: ${{ steps.mode.outputs.cache_to }}
 
-      - name: Smoke-test MultiQC SAV inside PR container
-        if: github.event_name == 'pull_request'
+      - name: Smoke-test MultiQC SAV inside container
+        if: steps.mode.outputs.mode == 'smoke'
         run: |
           mkdir -p docker_out
           chmod 777 docker_out
@@ -78,26 +111,13 @@ jobs:
           test -s docker_out/multiqc_data/multiqc_sav.txt
           grep -q '^MiSeq' docker_out/multiqc_data/multiqc_sav.txt
 
-      - name: Build and push dev image
-        if: github.event_name != 'pull_request' && github.event_name != 'release' && github.repository == 'MultiQC/MultiQC_SAV'
+      - name: Build and push multi-arch image
+        if: steps.mode.outputs.mode != 'smoke'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ghcr.io/multiqc/multiqc_sav:dev
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Build and push release image
-        if: github.event_name == 'release' && github.repository == 'MultiQC/MultiQC_SAV'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/multiqc/multiqc_sav:${{ github.event.release.tag_name }}
-            ghcr.io/multiqc/multiqc_sav:latest
+          tags: ${{ steps.mode.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
