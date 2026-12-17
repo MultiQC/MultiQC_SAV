@@ -1,6 +1,6 @@
+import importlib.metadata
 import logging
 
-import importlib_metadata
 from multiqc import config
 from multiqc.utils.util_functions import update_dict
 
@@ -9,7 +9,7 @@ log = logging.getLogger("multiqc")
 
 def sav_execution_start() -> None:
     # Plugin's version number defined in pyproject.toml:
-    version = importlib_metadata.version("multiqc_sav")
+    version = importlib.metadata.version("multiqc_sav")
     log.debug(f"Running MultiQC SAV Plugin v{version}")
 
     log.debug("SAV - Updating config")
