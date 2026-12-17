@@ -1,6 +1,6 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance for Claude Code (claude.ai/code) when working with the MultiQC_SAV plugin.
+This file provides guidance for AI coding agents when working with the MultiQC_SAV plugin.
 
 ## Project Overview
 
