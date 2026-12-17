@@ -1,0 +1,24 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigestsToSemver", ":enablePreCommit"],
+  "labels": ["dependencies"],
+  "schedule": ["before 6am on monday"],
+  "packageRules": [
+    {
+      "description": "Track MultiQC and Illumina InterOp updates promptly",
+      "matchPackageNames": ["multiqc", "interop", "ghcr.io/multiqc/multiqc"],
+      "schedule": ["at any time"],
+      "groupName": null
+    },
+    {
+      "description": "Group GitHub Actions updates into a single weekly PR",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "description": "Group pre-commit hook updates into a single weekly PR",
+      "matchManagers": ["pre-commit"],
+      "groupName": "pre-commit hooks"
+    }
+  ]
+}

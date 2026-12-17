@@ -6,4 +6,9 @@ detailed sequencing metrics similar to Illumina's Sequencing Analysis
 Viewer application.
 """
 
-__version__ = "0.2.0"
+import importlib.metadata
+
+try:
+    __version__ = importlib.metadata.version("multiqc_sav")
+except importlib.metadata.PackageNotFoundError:
+    __version__ = "0.0.0"

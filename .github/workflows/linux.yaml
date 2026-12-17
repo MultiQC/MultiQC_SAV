@@ -5,6 +5,9 @@ on:
     branches: [main, dev]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   run_multiqc:
     name: Linux - Python ${{ matrix.python-version }}
@@ -18,20 +21,22 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install dependencies
+      - name: Install MultiQC_SAV and dev dependencies
         run: |
           python -m pip install --upgrade pip setuptools wheel
-          # MultiQC <=1.35 pins kaleido==0.2.1 without capping plotly<6.1 (fixed upstream in MultiQC#3633)
-          pip install multiqc "plotly<6.1"
+          pip install -e ".[dev]"
+          pip check
 
-      - name: Install MultiQC_SAV
-        run: pip install .
+      - name: Type check
+        run: mypy multiqc_sav tests
 
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
@@ -39,44 +44,34 @@ jobs:
       - name: Make test output dir
         run: mkdir test_output
 
-      - name: Test MiSeq
+      - name: Test all sequencer datasets
         run: |
-          multiqc --strict test_data/MiSeq -o test_output/MiSeq
-          test -f test_output/MiSeq/multiqc_report.html || (echo "ERROR: Report not generated" && exit 1)
+          for ds in MiSeq MiSeqI100 HiSeq3000 NextSeq500 NextSeq2000 NovaSeq6000 NovaSeqX; do
+            echo "=== Testing $ds ==="
+            multiqc --strict --no-version-check -m SAV "test_data/$ds" -o "test_output/$ds"
+            test -f "test_output/$ds/multiqc_report.html" || (echo "ERROR: Report not generated for $ds" && exit 1)
+            test -f "test_output/$ds/multiqc_data/multiqc_sav.txt" || (echo "ERROR: SAV data missing for $ds" && exit 1)
+          done
 
-      - name: Test MiSeqI100
+      - name: Test default auto-discovery and explicit interop fallback
         run: |
-          multiqc --strict test_data/MiSeqI100 -o test_output/MiSeqI100
-          test -f test_output/MiSeqI100/multiqc_report.html || (echo "ERROR: Report not generated" && exit 1)
+          multiqc --strict --no-version-check test_data/NovaSeqX -o test_output/default_discovery
+          test -s test_output/default_discovery/multiqc_report.html
+          test -s test_output/default_discovery/multiqc_data/multiqc_sav.txt
+          test ! -f test_output/default_discovery/multiqc_data/multiqc_interop_summary.txt
+          multiqc --no-version-check -m interop test_data/MiSeq -o test_output/explicit_interop
+          test ! -f test_output/explicit_interop/multiqc_data/multiqc_sav.txt
 
-      - name: Test HiSeq3000
+      - name: Test multi-run report
         run: |
-          multiqc --strict test_data/HiSeq3000 -o test_output/HiSeq3000
-          test -f test_output/HiSeq3000/multiqc_report.html || (echo "ERROR: Report not generated" && exit 1)
-
-      - name: Test NextSeq500
-        run: |
-          multiqc --strict test_data/NextSeq500 -o test_output/NextSeq500
-          test -f test_output/NextSeq500/multiqc_report.html || (echo "ERROR: Report not generated" && exit 1)
-
-      - name: Test NextSeq2000
-        run: |
-          multiqc --strict test_data/NextSeq2000 -o test_output/NextSeq2000
-          test -f test_output/NextSeq2000/multiqc_report.html || (echo "ERROR: Report not generated" && exit 1)
-
-      - name: Test NovaSeq6000
-        run: |
-          multiqc --strict test_data/NovaSeq6000 -o test_output/NovaSeq6000
-          test -f test_output/NovaSeq6000/multiqc_report.html || (echo "ERROR: Report not generated" && exit 1)
-
-      - name: Test NovaSeqX
-        run: |
-          multiqc --strict test_data/NovaSeqX -o test_output/NovaSeqX
-          test -f test_output/NovaSeqX/multiqc_report.html || (echo "ERROR: Report not generated" && exit 1)
+          multiqc --strict --no-version-check -m SAV test_data/MiSeq test_data/NovaSeqX -o test_output/multi_run
+          test -f test_output/multi_run/multiqc_report.html || (echo "ERROR: Multi-run report not generated" && exit 1)
+          grep -q "MiSeq" test_output/multi_run/multiqc_data/multiqc_sav.txt
+          grep -q "NovaSeqX" test_output/multi_run/multiqc_data/multiqc_sav.txt
 
       - name: Check that ignoring samples works
         run: |
-          multiqc --strict test_data/ -o test_output/ignore_samples --ignore-samples "*"
+          multiqc --strict --no-version-check -m SAV test_data/ -o test_output/ignore_samples --ignore-samples "*"
           test ! -f test_output/ignore_samples/multiqc_report.html || (echo "ERROR: Report should not be generated" && exit 1)
 
       - name: Upload test output

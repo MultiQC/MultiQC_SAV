@@ -1,6 +1,28 @@
 # MultiQC_SAV Changelog
 
-## [0.2.0](https://github.com/MultiQC/MultiQC_SAV/releases/tag/v0.2.0) - 2024-12-18
+## [Unreleased]
+
+### Added
+
+- Interactive flowcell per-tile P90 intensity heatmap across all lanes, surfaces, and swaths ([#17](https://github.com/MultiQC/MultiQC_SAV/pull/17))
+- Automated unit and MultiQC `--strict` integration test suite (`tests/`) executed in CI
+- Multi-arch Docker image (`ghcr.io/multiqc/multiqc_sav`) extending `ghcr.io/multiqc/multiqc` and Renovate dependency automation
+
+### Changed
+
+- Aligned Python support with MultiQC (`>=3.10, !=3.14.1`), raised `multiqc>=1.32` floor, migrated to PEP 639 `license = "MIT"`, and SHA-pinned GitHub Actions ([#16](https://github.com/MultiQC/MultiQC_SAV/pull/16))
+- Replaced slow per-row `.iterrows()` imaging parsing and 5× redundant `interop.summary()` calls with `plot_by_cycle`, direct tile-metric joins, selective InterOp loading, and single-pass summarization (~6× faster on NovaSeq 6000)
+- Rendered `% PF vs % Occupied` as a 1-trace-per-lane interactive Plotly scatter to avoid Kaleido flat-plot fallbacks on high-density flowcells
+
+### Fixed
+
+- Run naming now uses the run directory rather than its parent directory, with unique multi-run anchors/IDs/titles and no internal `_run_dir` export leak
+- Transposed Q-score heatmap axes (cycles on X, Q-scores on Y, 1-based, non-sample axes) and fixed Q-score histogram Y-axis units (`million` vs `billion`) and RTA4 bin overlap
+- Restored Intensity per Cycle plots on blue/green sequencers (`MiSeq i100`, `NextSeq 2000`, `NovaSeq X`) with per-cycle median intensity instead of tile sums
+- Fixed 2×–4× lane cluster/read overcounting in `Clusters/Reads per Lane`, missing `% Pf` in General Statistics, `Density` units (K/mm²), and `sav_execution_start` hook idempotency
+- Replaced third-party `importlib_metadata` with stdlib `importlib.metadata` ([#16](https://github.com/MultiQC/MultiQC_SAV/pull/16))
+
+## [0.2.0](https://github.com/MultiQC/MultiQC_SAV/releases/tag/v0.2.0) - 2025-12-18
 
 This release includes a major refactor to follow MultiQC best practices and modernize the codebase.
 
